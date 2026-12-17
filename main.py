@@ -2,7 +2,7 @@
 import discord
 from discord.ext import commands, tasks
 import os
-from datetime import datetime, time
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 TOKEN = os.getenv("DISCORD_TOKEN")
@@ -14,17 +14,18 @@ intents.message_content = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-TOURNAMENTS = [
-    ("Extra Modes", "14:00"),
-    ("2v2", "16:00"),
-    ("3v3", "18:00"),
-    ("2v2", "20:00"),
-    ("3v3", "22:00"),
-]
+last_schedule_date = None
 
 def create_schedule():
     now = datetime.now(TZ)
-    events = list(TOURNAMENTS)
+
+    events = [
+        ("Extra Modes", "14:00"),
+        ("2v2", "16:00"),
+        ("3v3", "18:00"),
+        ("2v2", "20:00"),
+        ("3v3", "22:00"),
+    ]
 
     if now.weekday() < 5:
         events.append(("Soccar / Heatseeker", "19:00"))
@@ -44,42 +45,59 @@ def create_schedule():
 
     lines.extend([
         "",
-        "⚠️ Godziny są orientacyjne. Sprawdź aktualny harmonogram w grze."
+        "⚠️ Godziny orientacyjne. Sprawdź aktualny harmonogram w grze."
     ])
 
     return "\n".join(lines)
 
-async def send_schedule():
+async def get_tournament_channel():
+    if CHANNEL_ID == 0:
+        return None
+
     channel = bot.get_channel(CHANNEL_ID)
-    if channel:
-        await channel.send(create_schedule())
-        return True
-    return False
+
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(CHANNEL_ID)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return None
+
+    return channel
 
 @bot.event
 async def on_ready():
     print(f"WD40 Tournament Bot działa: {bot.user}")
+
     if not daily_schedule.is_running():
         daily_schedule.start()
 
 @tasks.loop(seconds=30)
 async def daily_schedule():
+    global last_schedule_date
+
     now = datetime.now(TZ)
 
     if now.hour == 8 and now.minute == 0:
-        today = now.date()
-        if daily_schedule.last_date != today:
-            if await send_schedule():
-                daily_schedule.last_date = today
+        if last_schedule_date != now.date():
+            channel = await get_tournament_channel()
 
-daily_schedule.last_date = None
+            if channel:
+                await channel.send(create_schedule())
+                last_schedule_date = now.date()
 
 @bot.command()
 async def turniej(ctx):
-    if await send_schedule():
-        await ctx.send("✅ Rozpiska została wysłana na kanał ogłoszeń!")
-    else:
-        await ctx.send("❌ Nie mogę znaleźć kanału. Sprawdź CHANNEL_ID.")
+    if ctx.channel.id != CHANNEL_ID:
+        await ctx.reply("❌ Tej komendy można używać tylko na kanale turniejowym.")
+        return
+
+    channel = await get_tournament_channel()
+
+    if channel is None:
+        await ctx.reply("❌ Nie mogę znaleźć kanału turniejowego. Sprawdź CHANNEL_ID.")
+        return
+
+    await channel.send(create_schedule())
 
 @bot.command()
 async def test(ctx):
